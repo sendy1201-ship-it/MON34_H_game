@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>星際射擊小遊戲</title>
+    <style>
+        body {
+            margin: 0;
+            background-color: #0b0c10;
+            color: white;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+        }
+        canvas {
+            max-width: 95vw;
+            height: auto;
+            border: 3px solid #45a29e;
+            box-shadow: 0 0 20px rgba(69, 162, 158, 0.5);
+            background-color: #000;
+        }
+        .info { margin-bottom: 10px; font-size: 18px; display: flex; gap: 30px; }
+        .controls { margin-top: 10px; color: #c5c6c7; font-size: 14px; }
+    </style>
+</head>
+<body>
+
+    <div class="info">
+        <div>目前分數：<span id="score">0</span></div>
+        <div>伺服器最高分：<span id="highScore">{{ high_score }}</span></div>
+    </div>
+
+    <canvas id="gameCanvas" width="800" height="500"></canvas>
+
+    <div class="controls">
+        操作方式：<b>左右方向鍵 (← →)</b> 移動太空船 ｜ <b>空白鍵 (Space)</b> 發射雷射 ｜ 遊戲結束按 <b>R</b> 重新開始
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score');
+        const highScoreEl = document.getElementById('highScore');
+
+        const images = { bg: new Image(), ship: new Image(), rock: new Image(), bullet: new Image() };
+
+        let score = 0;
+        let isGameOver = false;
+        let keys = {};
+
+        const ship = { x: canvas.width / 2 - 30, y: canvas.height - 80, width: 60, height: 60, speed: 6 };
+
+        let bullets = [];
+        let rocks = [];
+        let rockSpawnTimer = 0;
+
+        window.addEventListener('keydown', (e) => {
+            if (['Space', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+            keys[e.code] = true;
+            if (e.code === 'Space' && !isGameOver && !e.repeat) shoot();
+            if (e.code === 'KeyR' && isGameOver) resetGame();
+        });
+        window.addEventListener('keyup', (e) => keys[e.code] = false);
+
+        function shoot() {
+            bullets.push({ x: ship.x + ship.width / 2 - 10, y: ship.y, width: 20, height: 35, speed: 8 });
+        }
+
+        function spawnRock() {
+            const size = Math.random() * 30 + 35;
+            rocks.push({ x: Math.random() * (canvas.width - size), y: -size, width: size, height: size, speed: Math.random() * 2.5 + 2 });
+        }
+
+        function checkCollision(a, b) {
+            const p = 8;
+            return a.x + p < b.x + b.width - p && a.x + a.width - p > b.x + p &&
+                   a.y + p < b.y + b.height - p && a.y + a.height - p > b.y + p;
+        }
+
+        function sendScoreToBackend(finalScore) {
+            fetch('/api/score', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ score: finalScore })
+            })
+            .then(res => res.json())
+            .then(data => { highScoreEl.innerText = data.high_score; })
+            .catch(err => console.error(err));
+        }
+
+        function resetGame() {
+            score = 0;
+            scoreEl.innerText = score;
+            isGameOver = false;
+            ship.x = canvas.width / 2 - 30;
+            bullets = [];
+            rocks = [];
+            rockSpawnTimer = 0;
+            gameLoop();
+        }
+
+        function update() {
+            if (isGameOver) return;
+
+            if (keys['ArrowLeft'] && ship.x > 0) ship.x -= ship.speed;
+            if (keys['ArrowRight'] && ship.x < canvas.width - ship.width) ship.x += ship.speed;
+
+            for (let i = bullets.length - 1; i >= 0; i--) {
+                bullets[i].y -= bullets[i].speed;
+                if (bullets[i].y + bullets[i].height < 0) bullets.splice(i, 1);
+            }
+
+            rockSpawnTimer++;
+            if (rockSpawnTimer > 45) { spawnRock(); rockSpawnTimer = 0; }
+
+            for (let i = rocks.length - 1; i >= 0; i--) {
+                const r = rocks[i];
+                r.y += r.speed;
+
+                if (checkCollision(ship, r)) {
+                    isGameOver = true;
+                    sendScoreToBackend(score);
+                    return;
+                }
+
+                let hit = false;
+                for (let j = bullets.length - 1; j >= 0; j--) {
+                    if (checkCollision(bullets[j], r)) {
+                        rocks.splice(i, 1);
+                        bullets.splice(j, 1);
+                        score += 10;
+                        scoreEl.innerText = score;
+                        hit = true;
+                        break;
+                    }
+                }
+                if (hit) continue;
+
+                if (r.y > canvas.height) rocks.splice(i, 1);
+            }
+        }
+
+        function draw() {
+            ctx.drawImage(images.bg, 0, 0, canvas.width, canvas.height);
+            ctx.drawImage(images.ship, ship.x, ship.y, ship.width, ship.height);
+            bullets.forEach(b => ctx.drawImage(images.bullet, b.x, b.y, b.width, b.height));
+            rocks.forEach(r => ctx.drawImage(images.rock, r.x, r.y, r.width, r.height));
+
+            if (isGameOver) {
+                ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.fillStyle = '#ff4c4c';
+                ctx.font = 'bold 48px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText('GAME OVER', canvas.width / 2, canvas.height / 2 - 20);
+                ctx.fillStyle = '#ffffff';
+                ctx.font = '24px sans-serif';
+                ctx.fillText(`最終得分: ${score}  (按 R 鍵重新開始)`, canvas.width / 2, canvas.height / 2 + 30);
+            }
+        }
+
+        function gameLoop() {
+            update();
+            draw();
+            if (!isGameOver) requestAnimationFrame(gameLoop);
+        }
+
+        // 等四張圖都載入完再開始
+        let loaded = 0;
+        const total = Object.keys(images).length;
+        function onImgLoad() { if (++loaded === total) gameLoop(); }
+        for (const img of Object.values(images)) img.onload = onImgLoad;
+        images.bg.src = "{{ url_for('static', filename='images/bg.png') }}";
+        images.ship.src = "{{ url_for('static', filename='images/ship.png') }}";
+        images.rock.src = "{{ url_for('static', filename='images/rock.png') }}";
+        images.bullet.src = "{{ url_for('static', filename='images/bullet.png') }}";
+    </script>
+</body>
+</html>
